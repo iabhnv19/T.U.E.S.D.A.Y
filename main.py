@@ -92,6 +92,10 @@ class Tuesday:
 
         self._register_hotkey()
 
+        # Type-to-Tuesday: register text input callback and hotkey
+        self.overlay.set_text_submit_callback(self._on_typed_command)
+        self._register_type_hotkey()
+
         self.tray = TrayIcon(
             on_quit=self._quit,
             on_toggle=self._toggle_active_mode,
@@ -100,7 +104,8 @@ class Tuesday:
 
         greeting = f"{Config.NAME} online. All systems operational."
         print(f"\n  ✓ {greeting}")
-        print(f"  ✓ Press [{Config.HOTKEY_MODIFIER} + {Config.HOTKEY_KEY}] for Active Mode\n")
+        print(f"  ✓ Press [{Config.HOTKEY_MODIFIER} + {Config.HOTKEY_KEY}] for Active Mode")
+        print(f"  ✓ Press [Ctrl + `] for Type-to-Tuesday Silent Mode\n")
 
         self.scheduler.start()
         self.ambient.start()
@@ -157,6 +162,48 @@ class Tuesday:
 
         keyboard.add_hotkey(hotkey_combo, on_hotkey, suppress=True)
         print(f"  ✓ Hotkey registered: {hotkey_combo}")
+
+    def _register_type_hotkey(self):
+        """Global hotkey (Ctrl + `) to toggle Type-to-Tuesday silent text input."""
+        import keyboard
+
+        def on_type_hotkey():
+            if hasattr(self, "overlay") and self.overlay:
+                self.overlay.toggle_text_input()
+
+        keyboard.add_hotkey("ctrl+`", on_type_hotkey, suppress=True)
+        print("  ✓ Type-to-Tuesday hotkey registered: Ctrl+`")
+
+    def _on_typed_command(self, text: str):
+        """Handle typed text input from the Dynamic Island (silent mode)."""
+        if not text or not text.strip():
+            return
+        print(f"  You (typed): {text}")
+        thread = threading.Thread(
+            target=self._process_typed_command, args=(text,), daemon=True
+        )
+        thread.start()
+
+    def _process_typed_command(self, user_input: str):
+        """Process a typed command through parser + brain, respond silently via overlay."""
+        self.overlay.update_status("thinking", f'"{user_input}"')
+
+        # Check local fast-path commands first
+        direct_result = self.parser.try_parse(user_input)
+
+        if direct_result:
+            response = direct_result
+            print(f"  {Config.NAME} [local]: {response}")
+        else:
+            # Pass through to agentic brain (no streaming TTS for typed mode)
+            response = self.brain.think(
+                user_input,
+                on_status=lambda s: self.overlay.update_status("thinking", s),
+            )
+            print(f"  {Config.NAME}: {response}")
+
+        # Show response in overlay without speaking (silent mode)
+        self.overlay.show_status("ready", response, auto_hide_ms=8000)
 
     def _toggle_active_mode(self):
         """Toggle active listening from system tray."""
@@ -347,12 +394,19 @@ class Tuesday:
         self.voice.speak_async(f"Sir, aapka reminder hai: {title}{rec_tag}")
 
     def _on_ambient_alert(self, alert_type: str, message: str):
-        """Handle proactive ambient companion nudges (work break, battery, schedule, habits)."""
-        print(f"\n[Ambient:{alert_type}] 💡 {message}")
+        """Handle proactive ambient companion nudges (work break, battery, schedule, habits, meeting)."""
+        print(f"\n[Ambient:{alert_type}] {message}")
         if hasattr(self, "overlay") and self.overlay:
             self.overlay.show_status("alert", message, auto_hide_ms=6500)
-        # Speak only when not actively listening or mid-speech
-        if not self._is_active and not self.voice.is_speaking:
+        # During meeting mode, show overlay but suppress spoken voice output
+        if alert_type == "meeting_mode":
+            # Meeting enter/exit notifications always speak
+            if not self._is_active and not self.voice.is_speaking:
+                self.voice.speak_async(message)
+        elif not self._is_active and not self.voice.is_speaking:
+            # Suppress voice during active meeting (silent overlay only)
+            if hasattr(self, "ambient") and self.ambient.is_in_meeting:
+                return
             self.voice.speak_async(message)
 
     def _quit(self):

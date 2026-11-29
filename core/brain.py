@@ -13,6 +13,7 @@ from core.tools import (
     get_tool_schemas,
 )
 from modules.web_search import perform_live_web_search
+from core.context_profiles import get_context_prompt_injection, get_foreground_app
 
 
 # ── Pre-compiled regex patterns for text cleaning (shared across all cleaners) ──
@@ -128,8 +129,9 @@ class AIBrain:
         # Load recent turns from SQLite into working memory
         self.conversation: List[Dict[str, Any]] = self.memory.get_recent_turns(limit=10)
 
-        # Initialize tools registry and refresh models
+        # Initialize tools registry, load plugins, and refresh models
         discover_and_register_tools()
+        self._load_user_plugins()
         self._refresh_available_models()
 
         # Pre-cache tool schemas so they aren't rebuilt on every request
@@ -169,6 +171,18 @@ class AIBrain:
             "mera mood kaisa tha", "mera mood kaisa raha", "mood kaisa hai mera", "track my mood",
             "what was my mood", "mood analysis"
         ])
+
+    def _load_user_plugins(self):
+        """Auto-load custom @tool plugins from the plugins/ directory."""
+        try:
+            from core.plugin_loader import ensure_plugins_dir, load_plugins
+            ensure_plugins_dir()
+            loaded = load_plugins()
+            if loaded:
+                self._tools_dirty = True  # Force schema rebuild to include new tools
+                print(f"  [Plugin] {len(loaded)} plugin(s) loaded successfully.")
+        except Exception as e:
+            print(f"  [Plugin] Plugin loader error: {e}")
 
     def _refresh_available_models(self):
         """Discover active chat models from the AI provider and arrange fallback chain."""
@@ -383,9 +397,10 @@ class AIBrain:
 
         profile_snippet = self.memory.get_profile_summary()
         mood_snippet = self.mood_engine.get_prompt_injection(user_input)
+        app_context_snippet = get_context_prompt_injection()
 
         messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": Config.SYSTEM_PROMPT + profile_snippet + mood_snippet}
+            {"role": "system", "content": Config.SYSTEM_PROMPT + profile_snippet + mood_snippet + app_context_snippet}
         ]
         messages.extend(self.conversation[-9:-1])
         messages.append({"role": "user", "content": current_enriched})

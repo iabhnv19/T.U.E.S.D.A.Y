@@ -2,7 +2,7 @@ import math
 import threading
 from typing import Optional
 
-from PyQt5.QtWidgets import QApplication, QWidget
+from PyQt5.QtWidgets import QApplication, QWidget, QLineEdit
 from PyQt5.QtCore import (
     Qt, QTimer, pyqtSignal, QObject, QRect
 )
@@ -18,6 +18,8 @@ class OverlaySignals(QObject):
     show_signal = pyqtSignal(str, str, int)
     hide_signal = pyqtSignal()
     update_signal = pyqtSignal(str, str)
+    toggle_text_input_signal = pyqtSignal()
+    text_submitted_signal = pyqtSignal(str)
 
 
 class DynamicIsland(QWidget):
@@ -29,6 +31,7 @@ class DynamicIsland(QWidget):
         self.signals.show_signal.connect(self._show_island)
         self.signals.hide_signal.connect(self._hide_island)
         self.signals.update_signal.connect(self._update_island)
+        self.signals.toggle_text_input_signal.connect(self._toggle_text_input)
 
         self._auto_hide_timer = QTimer(self)
         self._auto_hide_timer.setSingleShot(True)
@@ -50,6 +53,11 @@ class DynamicIsland(QWidget):
         self._status = "listening"
         self._display_text = "Listening..."
 
+        # Type-to-Tuesday silent input state
+        self._text_input_active = False
+        self._text_input: Optional[QLineEdit] = None
+        self._on_text_submit = None  # Callback set by Tuesday.run()
+
         self._setup_ui()
 
     def _setup_ui(self):
@@ -57,10 +65,8 @@ class DynamicIsland(QWidget):
             Qt.FramelessWindowHint
             | Qt.WindowStaysOnTopHint
             | Qt.Tool
-            | Qt.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
 
         self.resize(int(self._curr_w), int(self._curr_h))
         self._position_island()
@@ -269,6 +275,107 @@ class DynamicIsland(QWidget):
                 self._display_text = clean
                 self._recalculate_target_geometry()
         self.update()
+
+    # ── Type-to-Tuesday Silent Input Mode ────────────────────────────────
+
+    def toggle_text_input(self):
+        """Thread-safe toggle for the text input mode."""
+        self.signals.toggle_text_input_signal.emit()
+
+    def set_text_submit_callback(self, callback):
+        """Set the callback function(text: str) for when user submits typed input."""
+        self._on_text_submit = callback
+
+    def _toggle_text_input(self):
+        """Show or hide the inline text input bar in the Dynamic Island."""
+        if self._text_input_active:
+            self._close_text_input()
+        else:
+            self._open_text_input()
+
+    def _open_text_input(self):
+        """Expand the Dynamic Island to show a sleek text input field."""
+        self._text_input_active = True
+        self._status = "typing"
+        self._display_text = ""
+
+        # Expand capsule to accommodate text input
+        self._target_w = 480
+        self._target_h = 52
+        self._position_island()
+        self.show()
+
+        if not self._anim_timer.isActive():
+            self._anim_timer.start(20)
+
+        # Create embedded QLineEdit
+        if self._text_input is None:
+            self._text_input = QLineEdit(self)
+            self._text_input.setStyleSheet(
+                "QLineEdit {"
+                "  background: transparent;"
+                "  border: none;"
+                "  color: #F5F6FA;"
+                "  font-family: 'Segoe UI';"
+                "  font-size: 12px;"
+                "  padding: 2px 8px;"
+                "  selection-background-color: rgba(0, 230, 255, 80);"
+                "}"
+            )
+            self._text_input.setPlaceholderText("Type a command...")
+            self._text_input.returnPressed.connect(self._on_text_return)
+
+        # Position text input inside the capsule
+        input_x = 94
+        input_w = int(self._target_w) - input_x - 18
+        input_h = 28
+        input_y = (int(self._target_h) - input_h) // 2
+        self._text_input.setGeometry(input_x, input_y, input_w, input_h)
+        self._text_input.show()
+        self._text_input.setFocus()
+        self._text_input.clear()
+
+        # Stop auto-hide while typing
+        self._auto_hide_timer.stop()
+        self.update()
+
+    def _close_text_input(self):
+        """Collapse back to normal capsule mode."""
+        self._text_input_active = False
+        if self._text_input:
+            self._text_input.hide()
+            self._text_input.clear()
+        self._target_w = 280
+        self._target_h = 48
+        self._display_text = "Standing by"
+        self._status = "sleeping"
+        self.update()
+
+    def _on_text_return(self):
+        """Handle Enter key in the text input."""
+        if not self._text_input:
+            return
+        text = self._text_input.text().strip()
+        if not text:
+            self._close_text_input()
+            return
+
+        self._close_text_input()
+        self._display_text = f'"{text}"'
+        self._status = "thinking"
+        self._recalculate_target_geometry()
+        self.update()
+
+        # Emit to main thread and fire callback
+        self.signals.text_submitted_signal.emit(text)
+        if self._on_text_submit:
+            self._on_text_submit(text)
+
+    def mousePressEvent(self, event):
+        """Click on the Dynamic Island to toggle text input mode."""
+        if event.button() == Qt.LeftButton and not self._text_input_active:
+            self._open_text_input()
+        super().mousePressEvent(event)
 
 
 class ScanSignals(QObject):

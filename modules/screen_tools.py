@@ -892,3 +892,138 @@ def smart_context_action(mode: str = "summarize") -> str:
     screen_text = " ".join(el["text"] for el in elements)
     active_title = get_active_window()
     return _summarize_text_with_llm(screen_text, source_label=f"Active screen ({active_title})", mode=mode)
+
+
+# ── "Fix This" Screen Copilot ─────────────────────────────────────────────
+
+_ERROR_SIGNATURES = (
+    "traceback", "error", "exception", "failed", "fatal", "errno",
+    "syntaxerror", "typeerror", "valueerror", "keyerror", "indexerror",
+    "attributeerror", "importerror", "modulenotfounderror", "nameerror",
+    "runtimeerror", "oserror", "filenotfounderror", "permissionerror",
+    "connectionerror", "timeouterror", "memoryerror", "overflowerror",
+    "zerodivisionerror", "assertionerror", "stopiteration",
+    "deprecationwarning", "warning:", "build failed", "compilation error",
+    "segmentation fault", "core dumped", "access denied", "0x",
+    "npm err", "exit code", "not found", "cannot find", "undefined",
+    "null reference", "nullpointerexception", "stack overflow",
+    "blue screen", "bsod", "critical error", "unhandled exception",
+)
+
+
+def _detect_error_text(ocr_text: str) -> str:
+    """Extract the most relevant error/traceback snippet from OCR text."""
+    lines = ocr_text.split("\n")
+    error_lines: List[str] = []
+    capture = False
+
+    for line in lines:
+        lower = line.lower().strip()
+        if not lower:
+            continue
+        if any(sig in lower for sig in _ERROR_SIGNATURES):
+            capture = True
+        if capture:
+            error_lines.append(line.strip())
+            # Stop after capturing enough context (max 30 lines)
+            if len(error_lines) >= 30:
+                break
+
+    if error_lines:
+        return "\n".join(error_lines)
+
+    # Fallback: return all text if it looks error-ish overall
+    lower_all = ocr_text.lower()
+    if any(sig in lower_all for sig in _ERROR_SIGNATURES[:20]):
+        return ocr_text[:3000]
+    return ""
+
+
+@tool(
+    name="fix_this",
+    description=(
+        "Scan the active screen for errors, tracebacks, build failures, or error dialogs via OCR. "
+        "Analyze the error, explain what went wrong in simple Hinglish, suggest a fix, "
+        "and copy the fix command to the clipboard."
+    ),
+    params_schema={},
+    risk="low",
+)
+def fix_this() -> str:
+    """Screen copilot: detect error on screen, explain bug, copy fix to clipboard."""
+    from modules.overlay import start_screen_scan, stop_screen_scan
+
+    start_screen_scan(label="Scanning for errors...", accent_rgb=(239, 68, 68))
+    try:
+        img, _, _ = _capture_screenshot()
+        if img is None:
+            return "Screen capture nahi ho paya Sir."
+
+        elements = _extract_ocr_elements(img)
+        if not elements:
+            return "Screen par koi readable text nahi mila Sir."
+
+        full_text = "\n".join(el["text"] for el in elements)
+        error_snippet = _detect_error_text(full_text)
+
+        if not error_snippet:
+            return "Sir, screen par koi error ya traceback detect nahi hua. Sab theek lag raha hai."
+
+        active_title = get_active_window()
+
+        # Ask LLM to diagnose and suggest fix
+        from core.llm import UniversalLLMClient
+
+        is_local = Config.LLM_PROVIDER in ("ollama", "lmstudio")
+        if not Config.LLM_API_KEY and not is_local:
+            return f"Error detected but AI API key missing hai Sir."
+
+        client = UniversalLLMClient(
+            provider=Config.LLM_PROVIDER,
+            api_key=Config.LLM_API_KEY,
+            base_url=Config.LLM_BASE_URL,
+            default_model=Config.LLM_MODEL,
+        )
+        resp = client.chat.completions.create(
+            model=client.default_model,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are {Config.NAME}, an expert debugging copilot. "
+                        "Analyze the error/traceback below. Respond in this EXACT format:\n"
+                        "LINE 1: One-line diagnosis in conversational Hinglish (what went wrong).\n"
+                        "LINE 2: The fix command or code snippet (just the fix, no explanation).\n"
+                        "LINE 3: One-line prevention tip.\n"
+                        "RULES: No emojis, no markdown, no bullet points. Keep it crisp."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Window: {active_title}\n\nError:\n{error_snippet[:4000]}",
+                },
+            ],
+            max_tokens=350,
+            temperature=0.2,
+        )
+
+        if resp and resp.choices:
+            diagnosis = (resp.choices[0].message.content or "").strip()
+            # Extract fix command (line 2) and copy to clipboard
+            diag_lines = [l.strip() for l in diagnosis.split("\n") if l.strip()]
+            fix_cmd = diag_lines[1] if len(diag_lines) >= 2 else ""
+            if fix_cmd:
+                # Strip any "LINE 2:" prefix the LLM might add
+                for prefix in ("LINE 2:", "Fix:", "FIX:", "Command:"):
+                    if fix_cmd.upper().startswith(prefix.upper()):
+                        fix_cmd = fix_cmd[len(prefix):].strip()
+                try:
+                    pyperclip.copy(fix_cmd)
+                except Exception:
+                    pass
+
+            clipboard_note = " Fix command clipboard mein copy ho gaya hai." if fix_cmd else ""
+            return f"{diagnosis}{clipboard_note}"
+        return "Error detect hua but diagnosis nahi ho paya Sir."
+    finally:
+        stop_screen_scan()

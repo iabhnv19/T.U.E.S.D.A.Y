@@ -53,6 +53,43 @@ def _get_active_process_name() -> Optional[str]:
     return None
 
 
+_MEETING_APPS = frozenset({
+    "zoom", "teams", "slack", "discord", "googlemeetelectron",
+    "webex", "skype", "microsoftteams",
+})
+
+_MEETING_WINDOW_KEYWORDS = (
+    "zoom meeting", "microsoft teams", "google meet", "slack huddle",
+    "webex meeting", "discord call", "screen sharing",
+)
+
+
+def _detect_meeting_active() -> bool:
+    """Detect if the user is currently in a video/voice meeting."""
+    try:
+        active = _get_active_process_name()
+        if active and active in _MEETING_APPS:
+            return True
+        # Check window titles for browser-based meetings (Google Meet, etc.)
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        if hwnd:
+            length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                ctypes.windll.user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value.lower()
+                if any(kw in title for kw in _MEETING_WINDOW_KEYWORDS):
+                    return True
+        # Also check running processes (not just foreground)
+        for p in psutil.process_iter(["name"]):
+            name = (p.info.get("name") or "").lower().replace(".exe", "")
+            if name in _MEETING_APPS:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 class AmbientCompanion:
     """
     Lightweight anticipatory background daemon that proactively nudges the user:
@@ -60,6 +97,7 @@ class AmbientCompanion:
     2. Meeting & Schedule Radar (10-min pre-event warning)
     3. Hardware / Battery Watchdog (low battery <20%, high RAM >90%)
     4. Workflow Habit Automation (detects recurring hourly app routines)
+    5. Meeting Auto-Silence Mode (suppress voice alerts during calls)
     """
 
     def __init__(
@@ -86,13 +124,22 @@ class AmbientCompanion:
         self._alerted_reminder_ids: Set[int] = set()
         self._suggested_habit_hours: Set[int] = set()
 
+        # Meeting Auto-Silence state
+        self._in_meeting: bool = False
+        self._meeting_started_at: Optional[float] = None
+
     def register_callback(self, cb: Callable[[str, str], None]):
         """Register callback fn(alert_type: str, message: str)."""
         if cb not in self._callbacks:
             self._callbacks.append(cb)
 
     def _emit(self, alert_type: str, message: str):
-        """Dispatch proactive alert to all registered listeners."""
+        """Dispatch proactive alert to all registered listeners.
+        During meeting mode, suppress voice-triggering alerts silently."""
+        if self._in_meeting and alert_type not in ("meeting_mode",):
+            # During meetings, only emit critical hardware alerts (battery)
+            if alert_type != "hardware_battery":
+                return
         for cb in self._callbacks:
             try:
                 cb(alert_type, message)
@@ -131,7 +178,8 @@ class AmbientCompanion:
             time.sleep(self.poll_interval)
 
     def run_checks_once(self):
-        """Execute one full pass of all 4 ambient intelligence checks."""
+        """Execute one full pass of all 5 ambient intelligence checks."""
+        self.check_meeting_mode()
         self.check_work_duration()
         self.check_upcoming_schedule()
         self.check_hardware_health()
@@ -241,3 +289,37 @@ class AmbientCompanion:
                         )
             except Exception:
                 pass
+
+    # ── 5. Meeting Auto-Silence Mode ────────────────────────────────────────
+
+    @property
+    def is_in_meeting(self) -> bool:
+        """Check if the user is currently in a detected meeting."""
+        return self._in_meeting
+
+    def check_meeting_mode(self):
+        """Auto-detect Zoom/Teams/Discord/Meet and toggle silence mode."""
+        was_in_meeting = self._in_meeting
+        self._in_meeting = _detect_meeting_active()
+
+        if self._in_meeting and not was_in_meeting:
+            # Meeting just started
+            self._meeting_started_at = time.time()
+            if self._can_alert("meeting_enter", cooldown_seconds=300.0):
+                self._emit(
+                    "meeting_mode",
+                    "Meeting detected, Sir. Auto-silence mode activated. Voice alerts suppress ho gayi hain."
+                )
+
+        elif not self._in_meeting and was_in_meeting:
+            # Meeting just ended
+            duration_min = 0
+            if self._meeting_started_at:
+                duration_min = int((time.time() - self._meeting_started_at) / 60)
+            self._meeting_started_at = None
+            if self._can_alert("meeting_exit", cooldown_seconds=60.0):
+                dur_str = f" ({duration_min} min)" if duration_min > 0 else ""
+                self._emit(
+                    "meeting_mode",
+                    f"Meeting khatam{dur_str}. Voice alerts resume ho gayi hain, Sir."
+                )

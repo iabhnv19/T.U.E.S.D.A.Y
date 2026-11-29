@@ -101,6 +101,7 @@ ACTION_KEYWORDS = {
     # Screen & Vision & OCR
     "screen", "screenshot", "ocr", "click", "button", "type", "field", "window",
     "maximize", "minimize", "snap", "controls", "desktop", "padho", "read", "dekho",
+    "fix", "debug", "error", "diagnose",
     # Media & Audio & System
     "volume", "awaaz", "mute", "unmute", "brightness", "media", "music", "gaana",
     "song", "play", "pause", "skip", "next", "previous", "track",
@@ -322,6 +323,20 @@ class CommandParser:
             "explain it": ("smart_context_action", {"mode": "explain"}),
             "isko explain karo": ("smart_context_action", {"mode": "explain"}),
             "isko samjhao": ("smart_context_action", {"mode": "explain"}),
+
+            # Fix This Screen Copilot
+            "fix this": ("fix_this", {}),
+            "fix it": ("fix_this", {}),
+            "fix this error": ("fix_this", {}),
+            "isko fix karo": ("fix_this", {}),
+            "error fix karo": ("fix_this", {}),
+            "debug this": ("fix_this", {}),
+            "what's the error": ("fix_this", {}),
+            "what is the error": ("fix_this", {}),
+            "ye error kya hai": ("fix_this", {}),
+            "screen pe error hai": ("fix_this", {}),
+            "diagnose this": ("fix_this", {}),
+            "tuesday fix this": ("fix_this", {}),
 
             # Phase 5 Files
             "undo file": ("undo_file_action", {}),
