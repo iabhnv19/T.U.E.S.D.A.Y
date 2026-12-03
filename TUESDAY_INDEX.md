@@ -51,7 +51,8 @@ E:\T.U.E.S.D.A.Y\
 │   ├── command_parser.py    # Zero-latency parser: conversational normalizer, regex table + rapidfuzz matching, action intent detection
 │   ├── web_search.py        # Keyless tri-engine: wttr.in (weather), Google News RSS, Wikipedia
 │   ├── utilities.py         # Standalone helpers: timers, math, datetime, web shortcuts
-│   └── overlay.py           # Dual Overlay UI: OLED Dynamic Island capsule + Living Cyber ScreenScanOverlay
+│   ├── overlay.py           # Dual Overlay UI: OLED Dynamic Island capsule, ScreenScanOverlay & System Tray
+│   └── settings_ui.py       # Minimalist Configuration & First-Run Setup UI (General / Advanced, live reload)
 │
 ├── logs/                    # Audit & safety logs
 │   ├── actions.jsonl        # Complete execution history: timestamp, tool, args, risk, confirmed, result
@@ -73,7 +74,8 @@ E:\T.U.E.S.D.A.Y\
     ├── test_universal_llm.py     # Multi-provider LLM client & fallback chain tests
     ├── test_mood.py              # Mood-Adaptive Personality Engine & sentiment tests
     ├── test_planner.py           # Autonomous ReAct Planner multi-step chaining tests
-    └── test_ambient_and_swarm.py # Ambient Companion & Specialist Multi-Agent Swarm tests
+    ├── test_ambient_and_swarm.py # Ambient Companion & Specialist Multi-Agent Swarm tests
+    └── test_settings_ui.py       # Configuration persistence, setup detection & Settings UI tests
 
 ---
 
@@ -396,6 +398,13 @@ The assistant connects to any AI provider via `core/llm.py` (`UniversalLLMClient
 - **Smooth Pacing**: Asymptotic ease-in bloom (`_opacity_factor += (1.0 - _opacity_factor) * 0.055`), minimum 2.2-second hold timer (`_min_hold_ms = 2200`) to prevent sub-second flashes, and graceful exponential dissolve (`_opacity_factor *= 0.92`).
 - **Thread-Safe Signals**: Controlled via `start_screen_scan(label, accent_rgb)`, `update_screen_scan(...)`, and `stop_screen_scan()`.
 
+### C. Configuration & First-Run Setup (`modules/settings_ui.py` + `core/config.py`)
+- **First-Run Detection (`Config.needs_initial_setup`)**: Automatically launches the `Quick Setup` dialog on startup if `.env` does not exist or `LLM_API_KEY` / `WEATHER_CITY` are still template placeholders and `SETUP_COMPLETED` is not `true`. Also triggerable anytime via `--setup` / `--config`, System Tray (`Configuration & Setup`), Dynamic Island right-click menu, or voice/text commands (`"open configuration"`, `"open setup"`, `"tuesday setup"`).
+- **Minimalist Two-Page Dialog (`ConfigDialog`)**: Segmented pill switcher (**General** / **Advanced**) over a flat monochrome obsidian layout (`#0B0C0E`) with Windows dark titlebar integration (`DwmSetWindowAttribute`) and custom `MinimalComboBox` dropdowns.
+  - **General**: `Your Name`, `City`, `Assistant Name`, `Provider`, `API Key` (masked with Show/Hide toggle), `Model`, background `ConnectionTestWorker` (`Test Connection`), `Language`, and `Voice Engine`.
+  - **Advanced**: `Wake Hotkey`, `Speech Speed` / `Volume`, Edge TTS voices, `Base URL`, `Vision Model`, optional `Weather Key` / `News Key`, `Search Folders`, and feature toggles (`ENABLE_RAG`, `ENABLE_PLAYWRIGHT`, `ENABLE_GOOGLE`).
+- **Live Runtime Sync**: `Config.save_env_values()` preserves `.env` formatting/comments, sets `SETUP_COMPLETED=true`, reloads `Config` (`Config.reload()`), syncs `USER_NAME` and `WEATHER_CITY` to `MemoryStore` (`user_facts` `"name"` / `"location"`), and applies changes live via `AIBrain.reload_client()` and `VoiceEngine.reload_settings()`.
+
 ---
 
 ## 8. Speech & Audio Engine Details
@@ -422,7 +431,7 @@ The assistant connects to any AI provider via `core/llm.py` (`UniversalLLMClient
 ## 9. Developer Quick Reference & Testing
 
 ```bash
-# Run complete test suite (76 tests across 9 test suites)
+# Run complete test suite (112 tests across 10 test suites)
 python -m pytest tests/ -v
 
 # Run individual targeted test suites
@@ -431,9 +440,11 @@ python -m pytest tests/test_ambient_and_swarm.py -v
 python -m pytest tests/test_mood.py -v
 python -m pytest tests/test_smart_router.py -v
 python -m pytest tests/test_phase456.py -v
+python -m pytest tests/test_settings_ui.py -v
 
-# Start assistant
+# Start assistant (or open setup directly)
 python main.py
+python main.py --setup
 
 # Toggle listening
 [Right Shift + Enter]

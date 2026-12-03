@@ -223,15 +223,28 @@ Replace the repository URL above if the project is hosted under a different GitH
 python -m pip install -r requirements.txt
 ```
 
-### Configure environment variables
+### Configure T.U.E.S.D.A.Y
 
-Create your local `.env` file from the example:
+You can configure everything through the built-in **Quick Setup / Settings** window on first launch, or edit `.env` directly.
+
+1. Run T.U.E.S.D.A.Y:
+
+```bash
+python main.py
+```
+
+2. On first run (if `.env` is missing or your API key / city are still placeholders), the **Quick Setup** window opens automatically so you can enter your name, city, AI provider, API key, model, and speech preferences in one place and test your connection before starting.
+3. You can reopen **Settings** anytime via:
+   - System Tray → **Configuration & Setup**
+   - Right-click on the **Dynamic Island** → **Configuration & Setup**
+   - Voice or Type-to-Tuesday (`Ctrl + \``): *"open configuration"*, *"open setup"*, or *"change api key"*
+   - CLI flag: `python main.py --setup` (or `--config`)
+
+Alternatively, create `.env` manually from the template:
 
 ```bash
 copy .env.example .env
 ```
-
-Open `.env` and add your LLM API credentials:
 
 ```env
 LLM_PROVIDER=cloud
@@ -241,32 +254,30 @@ LLM_MODEL=openai/gpt-oss-120b
 
 Do not commit `.env` or publish API keys. The `.env.example` file is intended to contain placeholders only.
 
-### Run T.U.E.S.D.A.Y
-
-```bash
-python main.py
-```
-
-Press **`Right Shift + Enter`** to activate listening.
+Press **`Right Shift + Enter`** to activate listening (or **`Ctrl + \``** for silent Type-to-Tuesday input).
 
 ## Configuration
 
-The following settings are documented by the project:
+All settings below can be edited in the **Settings** UI (changes apply live without restarting) or in `.env`:
 
 | Variable | Default | Description |
 |---|---|---|
+| `USER_NAME` | `Sir` | Your display name synced with persistent memory |
+| `WEATHER_CITY` | `Amritsar` | Default city for weather and daily briefing queries |
+| `ASSISTANT_NAME` | `T.U.E.S.D.A.Y` | Assistant display name |
 | `LLM_PROVIDER` | `cloud` | Active AI provider (`cloud`, `openai`, `openrouter`, `deepseek`, `ollama`, `lmstudio`) |
 | `LLM_API_KEY` | Not set | Universal API key for the selected AI provider |
 | `LLM_MODEL` | Provider default | Default model (e.g. `openai/gpt-oss-120b`, `gpt-4o-mini`, `llama3.2`) |
 | `LLM_BASE_URL` | Provider default | Custom OpenAI-compatible endpoint URL (optional) |
-| `TTS_ENGINE` | `edge-tts` | Primary voice engine (`edge-tts`, `gtts`, `pyttsx3`, `auto`) |
+| `TTS_ENGINE` | `edge-tts` | Primary voice engine (`auto`, `edge-tts`, `gtts`, `pyttsx3`) |
 | `EDGE_VOICE_EN` | `en-IN-NeerjaNeural` | Microsoft Neural voice for English / Hinglish speech |
 | `EDGE_VOICE_HI` | `hi-IN-SwaraNeural` | Microsoft Neural voice for Hindi speech |
-| `ASSISTANT_NAME` | `T.U.E.S.D.A.Y` | Assistant display name |
+| `VOICE_LANGUAGE` | `en-IN` | Speech recognition language tag |
+| `VOICE_RATE` | `175` | Speech rate for offline voice fallback |
+| `VOICE_VOLUME` | `0.9` | Speech volume (`0.0`–`1.0`) |
 | `HOTKEY_MODIFIER` | `right shift` | Modifier used by the global activation shortcut |
 | `HOTKEY_KEY` | `enter` | Key used with the modifier to activate listening |
-| `VOICE_LANGUAGE` | `en-IN` | Speech recognition language tag |
-| `WEATHER_CITY` | `Amritsar` | Default city for weather requests |
+| `SETUP_COMPLETED` | `false` | Marks first-run onboarding as completed |
 
 Additional optional integrations, including Google Workspace, are controlled through project configuration. Check `core/config.py` and `.env.example` for the current supported environment settings.
 
@@ -419,7 +430,8 @@ click node_ambient "https://github.com/iabhnv19/t.u.e.s.d.a.y/blob/main/core/amb
 | `modules/pc_control.py` | Windows application, window, media, volume, and system controls |
 | `modules/web_search.py` | Keyless weather, news, and Wikipedia lookup helpers |
 | `modules/utilities.py` | Standalone utility functions |
-| `modules/overlay.py` | Dual overlay UI: OLED Dynamic Island capsule + Living Cyber ScreenScanOverlay with content-reactive edge glow |
+| `modules/overlay.py` | Dual overlay UI: OLED Dynamic Island capsule + Living Cyber ScreenScanOverlay + System Tray menu |
+| `modules/settings_ui.py` | Minimalist dark Configuration & First-Run Setup UI (`General` & `Advanced` tabs, connection test, `.env` + profile sync) |
 
 ## Safety, confirmations, and audit logs
 
@@ -487,7 +499,8 @@ T.U.E.S.D.A.Y/
 │   ├── command_parser.py        # Local command parser & conversational speech normalizer
 │   ├── web_search.py             # Weather, news, and knowledge lookup
 │   ├── utilities.py              # Utility helpers
-│   └── overlay.py                # Dynamic Island capsule & Living Cyber ScreenScanOverlay
+│   ├── overlay.py                # Dynamic Island capsule, ScreenScanOverlay & System Tray
+│   └── settings_ui.py            # Minimalist Configuration & First-Run Setup dialog
 │
 ├── logs/                         # Runtime audit and undo logs
 ├── memory/                       # Local databases and persistent assistant data
@@ -500,12 +513,13 @@ T.U.E.S.D.A.Y/
     ├── test_universal_llm.py     # Multi-provider LLM client tests
     ├── test_mood.py              # Mood engine and sentiment tests
     ├── test_planner.py           # ReAct planner multi-step chaining tests
-    └── test_ambient_and_swarm.py # Ambient companion & multi-agent swarm tests
+    ├── test_ambient_and_swarm.py # Ambient companion & multi-agent swarm tests
+    └── test_settings_ui.py       # Configuration persistence, setup detection & Settings UI tests
 ```
 
 ## Development and testing
 
-Run the full test suite (76 tests across 9 test suites) from the repository root:
+Run the full test suite (112 tests across 10 test suites) from the repository root:
 
 ```bash
 python -m pytest tests/ -v
