@@ -94,6 +94,15 @@ class VoiceEngine:
         except Exception:
             pass
 
+    def reload_settings(self):
+        """Apply updated voice rate and volume from Config at runtime."""
+        try:
+            if self.offline_engine:
+                self.offline_engine.setProperty("rate", Config.VOICE_RATE)
+                self.offline_engine.setProperty("volume", Config.VOICE_VOLUME)
+        except Exception:
+            pass
+
     def _has_hindi_or_hinglish(self, text: str) -> bool:
         """Heuristic check for Devanagari script or common Hinglish words."""
         if re.search(r"[\u0900-\u097F]", text):

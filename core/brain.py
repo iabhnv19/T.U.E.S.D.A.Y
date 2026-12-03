@@ -550,6 +550,23 @@ class AIBrain:
             pass
         return None
 
+    def reload_client(self):
+        """Re-initialize the LLM client and model list after runtime config changes."""
+        self.api_key = Config.LLM_API_KEY
+        self.client = UniversalLLMClient(
+            provider=Config.LLM_PROVIDER,
+            api_key=Config.LLM_API_KEY,
+            base_url=Config.LLM_BASE_URL,
+            default_model=Config.LLM_MODEL,
+        )
+        if hasattr(self, "planner") and self.planner:
+            self.planner.client = self.client
+        if hasattr(self, "swarm") and self.swarm:
+            self.swarm.client = self.client
+        self.available_models = list(self.client.fallback_models)
+        self.current_model_index = 0
+        self._refresh_available_models()
+
     def reset_conversation(self):
         """Reset active conversation context."""
         self.conversation = []

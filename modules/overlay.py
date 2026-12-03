@@ -2,7 +2,7 @@ import math
 import threading
 from typing import Optional
 
-from PyQt5.QtWidgets import QApplication, QWidget, QLineEdit
+from PyQt5.QtWidgets import QApplication, QWidget, QLineEdit, QMenu
 from PyQt5.QtCore import (
     Qt, QTimer, pyqtSignal, QObject, QRect
 )
@@ -20,6 +20,7 @@ class OverlaySignals(QObject):
     update_signal = pyqtSignal(str, str)
     toggle_text_input_signal = pyqtSignal()
     text_submitted_signal = pyqtSignal(str)
+    open_settings_signal = pyqtSignal()
 
 
 class DynamicIsland(QWidget):
@@ -32,6 +33,7 @@ class DynamicIsland(QWidget):
         self.signals.hide_signal.connect(self._hide_island)
         self.signals.update_signal.connect(self._update_island)
         self.signals.toggle_text_input_signal.connect(self._toggle_text_input)
+        self.signals.open_settings_signal.connect(self._open_settings)
 
         self._auto_hide_timer = QTimer(self)
         self._auto_hide_timer.setSingleShot(True)
@@ -57,6 +59,7 @@ class DynamicIsland(QWidget):
         self._text_input_active = False
         self._text_input: Optional[QLineEdit] = None
         self._on_text_submit = None  # Callback set by Tuesday.run()
+        self._on_open_settings = None  # Callback set by Tuesday.run()
 
         self._setup_ui()
 
@@ -371,10 +374,39 @@ class DynamicIsland(QWidget):
         if self._on_text_submit:
             self._on_text_submit(text)
 
+    def set_settings_callback(self, callback):
+        """Set the callback invoked on the Qt main thread to open Configuration UI."""
+        self._on_open_settings = callback
+
+    def open_settings(self):
+        """Thread-safe trigger to open the Configuration UI."""
+        self.signals.open_settings_signal.emit()
+
+    def _open_settings(self):
+        if self._on_open_settings:
+            self._on_open_settings()
+
     def mousePressEvent(self, event):
-        """Click on the Dynamic Island to toggle text input mode."""
+        """Left-click opens text input; right-click opens quick actions menu."""
         if event.button() == Qt.LeftButton and not self._text_input_active:
             self._open_text_input()
+        elif event.button() == Qt.RightButton:
+            menu = QMenu(self)
+            menu.setStyleSheet(
+                "QMenu { background-color: #111520; color: #F5F6FA; border: 1px solid #263147; padding: 4px; }"
+                "QMenu::item { padding: 6px 14px; border-radius: 4px; }"
+                "QMenu::item:selected { background-color: #1B2C42; color: #00E6FF; }"
+            )
+            type_action = menu.addAction("Type Command")
+            config_action = menu.addAction("Configuration & Setup")
+            hide_action = menu.addAction("Hide")
+            chosen = menu.exec_(event.globalPos())
+            if chosen == type_action:
+                self._open_text_input()
+            elif chosen == config_action:
+                self._open_settings()
+            elif chosen == hide_action:
+                self._hide_island()
         super().mousePressEvent(event)
 
 
@@ -648,9 +680,10 @@ class ScreenScanOverlay(QWidget):
 class TrayIcon:
     """System tray icon and menu."""
 
-    def __init__(self, on_quit=None, on_toggle=None):
+    def __init__(self, on_quit=None, on_toggle=None, on_settings=None):
         self.on_quit = on_quit
         self.on_toggle = on_toggle
+        self.on_settings = on_settings
         self._icon = None
         self._thread = None
 
@@ -672,6 +705,7 @@ class TrayIcon:
                 pystray.MenuItem(f"{Config.NAME} — AI Assistant", lambda: None, enabled=False),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Toggle Active Mode", lambda icon, item: self.on_toggle() if self.on_toggle else None),
+                pystray.MenuItem("Configuration & Setup", lambda icon, item: self.on_settings() if self.on_settings else None),
                 pystray.MenuItem("Quit", lambda icon, item: self._quit(icon)),
             )
 

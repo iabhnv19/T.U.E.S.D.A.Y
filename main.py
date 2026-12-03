@@ -17,6 +17,7 @@ from modules.pc_control import PCController
 from modules.utilities import Utilities
 from modules.overlay import DynamicIsland, ScreenScanOverlay, TrayIcon
 from modules.command_parser import CommandParser
+from modules.settings_ui import open_settings_dialog
 
 
 TUESDAY_ASCII_BANNER = r"""
@@ -77,6 +78,7 @@ class Tuesday:
 
         self._is_active = False
         self._running = True
+        self._settings_open = False
 
         # Pre-compute sleep detection phrases as a tuple for fast any() checks
         self._sleep_phrases = ("go to sleep", "sleep now", "so jao", "bye tuesday", "stop listening")
@@ -94,18 +96,22 @@ class Tuesday:
 
         # Type-to-Tuesday: register text input callback and hotkey
         self.overlay.set_text_submit_callback(self._on_typed_command)
+        self.overlay.set_settings_callback(self._open_settings)
+        self.parser.set_open_settings_callback(self.overlay.open_settings)
         self._register_type_hotkey()
 
         self.tray = TrayIcon(
             on_quit=self._quit,
             on_toggle=self._toggle_active_mode,
+            on_settings=self.overlay.open_settings,
         )
         self.tray.start()
 
         greeting = f"{Config.NAME} online. All systems operational."
         print(f"\n  ✓ {greeting}")
         print(f"  ✓ Press [{Config.HOTKEY_MODIFIER} + {Config.HOTKEY_KEY}] for Active Mode")
-        print(f"  ✓ Press [Ctrl + `] for Type-to-Tuesday Silent Mode\n")
+        print(f"  ✓ Press [Ctrl + `] for Type-to-Tuesday Silent Mode")
+        print("  ✓ Right-click the Tray Icon or Dynamic Island for Configuration & Setup\n")
 
         self.scheduler.start()
         self.ambient.start()
@@ -409,6 +415,28 @@ class Tuesday:
                 return
             self.voice.speak_async(message)
 
+    def _open_settings(self):
+        """Open the Configuration & Setup dialog on the Qt main thread."""
+        if self._settings_open:
+            return
+        self._settings_open = True
+        try:
+            open_settings_dialog(
+                parent=self.overlay if hasattr(self, "overlay") else None,
+                is_first_run=False,
+                on_saved=self._on_settings_saved,
+            )
+        finally:
+            self._settings_open = False
+
+    def _on_settings_saved(self):
+        """Apply updated Config settings live without restarting."""
+        self.brain.reload_client()
+        self.voice.reload_settings()
+        if hasattr(self, "overlay") and self.overlay:
+            self.overlay.show_status("ready", "Settings saved & applied", auto_hide_ms=2500)
+        print(f"  [{Config.NAME}] ✓ Configuration updated and applied live.")
+
     def _quit(self):
         """Clean shutdown."""
         self._running = False
@@ -424,6 +452,11 @@ class Tuesday:
 def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+
+    force_setup = "--setup" in sys.argv or "--config" in sys.argv
+    needs_setup = Config.needs_initial_setup()
+    if force_setup or needs_setup:
+        open_settings_dialog(is_first_run=needs_setup)
 
     overlay = DynamicIsland()
     scan_overlay = ScreenScanOverlay()

@@ -138,14 +138,45 @@ def has_action_intent(text: str) -> bool:
     return any(p in lower for p in _ACTION_PHRASES)
 
 
+_ASSISTANT_CONFIG_PHRASES = frozenset({
+    "open configuration",
+    "open config",
+    "open setup",
+    "open tuesday setup",
+    "open tuesday settings",
+    "open tuesday config",
+    "open assistant settings",
+    "assistant settings",
+    "tuesday settings",
+    "tuesday setup",
+    "tuesday config",
+    "configuration",
+    "setup wizard",
+    "change api key",
+    "config kholo",
+    "setup kholo",
+})
+
+
 class CommandParser:
     """Pre-processes spoken queries with table-driven pattern matching and direct tool invocation."""
 
-    def __init__(self, pc: Optional[PCController] = None, utils: Optional[Utilities] = None, brain=None):
+    def __init__(
+        self,
+        pc: Optional[PCController] = None,
+        utils: Optional[Utilities] = None,
+        brain=None,
+        on_open_settings: Optional[Callable[[], None]] = None,
+    ):
         self.pc = pc or PCController()
         self.utils = utils or Utilities()
         self.brain = brain
+        self._on_open_settings = on_open_settings
         self._build_command_table()
+
+    def set_open_settings_callback(self, callback: Optional[Callable[[], None]]) -> None:
+        """Register callback to open the assistant configuration window."""
+        self._on_open_settings = callback
 
     def _build_command_table(self):
         """Construct table of compiled regex patterns mapped to tool names and argument builders."""
@@ -649,6 +680,12 @@ class CommandParser:
         if norm and norm != clean:
             candidates.append(norm)
 
+        if self._on_open_settings and any(
+            c in _ASSISTANT_CONFIG_PHRASES or clean in _ASSISTANT_CONFIG_PHRASES
+            for c in candidates
+        ):
+            return {"tool": "open_assistant_settings", "args": {}}
+
         for candidate in candidates:
             if candidate in self._exact_commands:
                 tool_name, args = self._exact_commands[candidate]
@@ -705,6 +742,14 @@ class CommandParser:
         norm = normalize_command_text(clean)
         if norm and norm != clean:
             candidates.append(norm)
+
+        # Assistant configuration / setup area trigger (checked before Windows Settings)
+        if self._on_open_settings and any(
+            c in _ASSISTANT_CONFIG_PHRASES or clean in _ASSISTANT_CONFIG_PHRASES
+            for c in candidates
+        ):
+            self._on_open_settings()
+            return "Opening configuration panel."
 
         for candidate in candidates:
             # ── 2. Check Exact Match Commands ─────────────────────────────
