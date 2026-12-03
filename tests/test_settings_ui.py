@@ -101,37 +101,38 @@ def test_save_and_reload_preserves_comments(isolated_env):
 
 
 def test_settings_sync_with_memory_store(isolated_env, tmp_path):
-    store = MemoryStore()
-    orig_facts = {f["key"]: f["value"] for f in store.recall_facts(category="personal")}
+    # Use a lightweight fake MemoryStore so tests never mutate the real memory/tuesday.db
+    facts = {}
 
-    try:
-        save_user_settings(
-            {
-                "USER_NAME": "Rohan",
-                "WEATHER_CITY": "Chandigarh",
-                "ASSISTANT_NAME": "T.U.E.S.D.A.Y",
-                "LLM_PROVIDER": "openai",
-                "LLM_API_KEY": "sk-test-123",
-                "LLM_MODEL": "gpt-4o-mini",
-            },
-            env_path=isolated_env,
-            memory=store,
-        )
+    class FakeMemory:
+        def save_fact(self, fact, key=None, category="general"):
+            facts[key] = fact
+            return f"Fact remembered: {fact}"
 
-        loaded = load_current_settings(env_path=isolated_env, memory=store)
-        assert loaded["USER_NAME"] == "Rohan"
-        assert loaded["WEATHER_CITY"] == "Chandigarh"
-        assert loaded["LLM_PROVIDER"] == "openai"
+        def recall_facts(self, category=None, query=None):
+            return [{"key": k, "value": v, "category": "personal"} for k, v in facts.items()]
 
-        facts = {f["key"]: f["value"] for f in store.recall_facts(category="personal")}
-        assert facts.get("name") == "Rohan"
-        assert facts.get("location") == "User lives in Chandigarh"
-    finally:
-        # Restore original personal facts
-        if "name" in orig_facts:
-            store.save_fact(orig_facts["name"], key="name", category="personal")
-        if "location" in orig_facts:
-            store.save_fact(orig_facts["location"], key="location", category="personal")
+    store = FakeMemory()
+    save_user_settings(
+        {
+            "USER_NAME": "Rohan",
+            "WEATHER_CITY": "Chandigarh",
+            "ASSISTANT_NAME": "T.U.E.S.D.A.Y",
+            "LLM_PROVIDER": "openai",
+            "LLM_API_KEY": "sk-test-123",
+            "LLM_MODEL": "gpt-4o-mini",
+        },
+        env_path=isolated_env,
+        memory=store,
+    )
+
+    loaded = load_current_settings(env_path=isolated_env, memory=store)
+    assert loaded["USER_NAME"] == "Rohan"
+    assert loaded["WEATHER_CITY"] == "Chandigarh"
+    assert loaded["LLM_PROVIDER"] == "openai"
+
+    assert facts.get("name") == "Rohan"
+    assert facts.get("location") == "User lives in Chandigarh"
 
 
 def test_config_dialog_ui_and_provider_switch(qt_app, isolated_env):
