@@ -442,6 +442,18 @@ def click_text_on_screen(
         return f"Mouse click execute karte waqt error: {e}"
 
 
+def _encode_image_base64(img: Image.Image, max_dim: int = 1280) -> Optional[str]:
+    """Encode a resized RGB JPEG copy of a screenshot as base64 for vision models."""
+    try:
+        copy = img.convert("RGB")
+        copy.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        copy.save(buf, format="JPEG", quality=78)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return None
+
+
 @tool(
     name="analyze_screen",
     description="Capture screen, run high-precision local Python OCR to detect all UI elements & text layout, and use AI reasoning to understand the screen and decide actions.",
@@ -499,18 +511,51 @@ def analyze_screen(
                 base_url=Config.LLM_BASE_URL,
                 default_model=Config.LLM_MODEL,
             )
+            system_msg = {
+                "role": "system",
+                "content": (
+                    f"You are {Config.NAME}, a sharp, witty assistant. "
+                    "The user asked about their current PC screen. Based on the screenshot (if provided), "
+                    "the active window, and the OCR-detected UI text with coordinates, give a clear, concise answer. "
+                    "If the user wants an action (like clicking something), specify the exact text and coordinates."
+                ),
+            }
+
+            # Try multimodal Vision LLM first when configured, then fall back to OCR + text model
+            vision_model = (Config.VISION_MODEL or "").strip()
+            img_b64 = _encode_image_base64(img) if vision_model else None
+            if vision_model and img_b64:
+                try:
+                    v_resp = client.chat.completions.create(
+                        model=vision_model,
+                        messages=[
+                            system_msg,
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": f"User question: {prompt}\n\nLive Screen UI State:\n{ui_context}",
+                                    },
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"},
+                                    },
+                                ],
+                            },
+                        ],
+                        max_tokens=320,
+                        temperature=0.3,
+                    )
+                    if v_resp and v_resp.choices and v_resp.choices[0].message.content:
+                        return v_resp.choices[0].message.content.strip()
+                except Exception as ve:
+                    print(f"[AnalyzeScreen] Vision model fallback to OCR: {ve}")
+
             resp = client.chat.completions.create(
                 model=client.default_model,
                 messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are T.U.E.S.D.A.Y, a sharp, witty assistant. "
-                            "The user asked about their current PC screen. Based on the active window and "
-                            "the OCR-detected UI text with coordinates, provide a clear, concise, witty response. "
-                            "If the user wants an action (like clicking something), specify the exact text and coordinates."
-                        ),
-                    },
+                    system_msg,
                     {
                         "role": "user",
                         "content": f"User question: {prompt}\n\nLive Screen UI State:\n{ui_context}",
