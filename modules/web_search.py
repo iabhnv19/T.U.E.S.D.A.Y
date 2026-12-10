@@ -22,7 +22,7 @@ def _fetch_rss_items(url: str, limit: int = 4) -> list:
         return []
 
 
-def fetch_live_news(query: str = "") -> str:
+def fetch_live_news(query: str = "", count: int = 4) -> str:
     """Fetch top headlines via Google News RSS without requiring API keys."""
     try:
         clean = re.sub(
@@ -45,10 +45,11 @@ def fetch_live_news(query: str = "") -> str:
         else:
             url = "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
 
-        items = _fetch_rss_items(url, limit=4)
+        limit = max(1, int(count))
+        items = _fetch_rss_items(url, limit=limit)
         if not items:
             # Fall back to top general headlines
-            items = _fetch_rss_items("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", limit=4)
+            items = _fetch_rss_items("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", limit=limit)
 
         if not items:
             return ""
