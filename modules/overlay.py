@@ -23,6 +23,14 @@ class OverlaySignals(QObject):
     open_settings_signal = pyqtSignal()
 
 
+_RESPONSE_OVERLAY_STYLES = {
+    "speaking": ("Speaking...", (56, 189, 248)),
+    "ready": ("Response", (59, 130, 246)),
+    "alert": ("Alert", (245, 158, 11)),
+    "error": ("Error", (244, 63, 94)),
+}
+
+
 class DynamicIsland(QWidget):
     """Floating capsule overlay with smooth interpolation and soundwave animation."""
 
@@ -242,6 +250,21 @@ class DynamicIsland(QWidget):
             self._target_w = 520
             self._target_h = 60
 
+    def _sync_screen_overlay(self, status: str, auto_hide_ms: int = 0):
+        """Activate or stop the full-screen ScreenScanOverlay when Tuesday responds."""
+        norm = (status or "").strip().lower()
+        style = _RESPONSE_OVERLAY_STYLES.get(norm)
+        if style is not None:
+            suffix, rgb = style
+            label = f"{Config.NAME} {suffix}" if norm in ("speaking", "ready") else suffix
+            if norm == "speaking":
+                auto_stop_ms = 0
+            else:
+                auto_stop_ms = max(2400, min(auto_hide_ms or 3200, 4800))
+            start_response_overlay(label=label, accent_rgb=rgb, auto_stop_ms=auto_stop_ms)
+        elif norm in ("listening", "thinking", "sleeping", "typing", "hidden"):
+            stop_response_overlay()
+
     def _show_island(self, status: str, text: str, auto_hide_ms: int):
         self._status = status
         clean = " ".join((text or status.capitalize()).split())
@@ -262,11 +285,13 @@ class DynamicIsland(QWidget):
             self._auto_hide_timer.start(auto_hide_ms)
         else:
             self._auto_hide_timer.stop()
+        self._sync_screen_overlay(status, auto_hide_ms)
         self.update()
 
     def _hide_island(self):
         self._anim_timer.stop()
         self.hide()
+        self._sync_screen_overlay("hidden")
 
     def _update_island(self, status: str, text: str):
         self._status = status
@@ -277,6 +302,7 @@ class DynamicIsland(QWidget):
             if clean != self._display_text:
                 self._display_text = clean
                 self._recalculate_target_geometry()
+        self._sync_screen_overlay(status)
         self.update()
 
     # ── Type-to-Tuesday Silent Input Mode ────────────────────────────────
@@ -411,10 +437,12 @@ class DynamicIsland(QWidget):
 
 
 class ScanSignals(QObject):
-    """Thread-safe signals for the full-screen cyber OCR scan overlay."""
+    """Thread-safe signals for the full-screen cyber OCR & response overlay."""
     start_signal = pyqtSignal(str, int, int, int)
     update_signal = pyqtSignal(str, int, int, int, float, float, float)
     stop_signal = pyqtSignal()
+    response_start_signal = pyqtSignal(str, int, int, int, int)
+    response_stop_signal = pyqtSignal()
 
 
 _active_scan_overlay: Optional["ScreenScanOverlay"] = None
@@ -465,9 +493,35 @@ def stop_screen_scan():
                 pass
 
 
+def start_response_overlay(
+    label: str = "Responding...",
+    accent_rgb: tuple = (56, 189, 248),
+    auto_stop_ms: int = 0,
+):
+    """Trigger the full-screen overlay while Tuesday delivers a spoken or visual response."""
+    r, g, b = accent_rgb if accent_rgb and len(accent_rgb) == 3 else (56, 189, 248)
+    if _active_scan_overlay is not None:
+        try:
+            _active_scan_overlay.signals.response_start_signal.emit(
+                label, int(r), int(g), int(b), int(auto_stop_ms)
+            )
+        except Exception:
+            pass
+
+
+def stop_response_overlay():
+    """Stop the full-screen response overlay glow (does not interrupt an active OCR scan)."""
+    if _active_scan_overlay is not None:
+        try:
+            _active_scan_overlay.signals.response_stop_signal.emit()
+        except Exception:
+            pass
+
+
 class ScreenScanOverlay(QWidget):
     """
-    Full-screen transparent click-through overlay shown during OCR & screen analysis.
+    Full-screen transparent click-through overlay shown during OCR, screen analysis,
+    and whenever Tuesday delivers a response.
     Renders a living, content-reactive 4-edge aura with smooth exponential grow/vanish,
     traveling organic wave blooms, and a sleek bottom status capsule.
     """
@@ -481,14 +535,21 @@ class ScreenScanOverlay(QWidget):
         self.signals.start_signal.connect(self._start_scan)
         self.signals.update_signal.connect(self._update_scan)
         self.signals.stop_signal.connect(self._stop_scan)
+        self.signals.response_start_signal.connect(self._start_response)
+        self.signals.response_stop_signal.connect(self._stop_response)
 
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._tick)
         self._hold_timer = QTimer(self)
         self._hold_timer.setSingleShot(True)
         self._hold_timer.timeout.connect(self._on_hold_expired)
+        self._pulse_timer = QTimer(self)
+        self._pulse_timer.setSingleShot(True)
+        self._pulse_timer.timeout.connect(self._stop_response)
         self._min_hold_ms = 2200
         self._pending_stop = False
+        self._scan_active = False
+        self._response_active = False
         self._time = 0.0
         self._opacity_factor = 0.0
         self._fading_out = False
@@ -521,13 +582,16 @@ class ScreenScanOverlay(QWidget):
             self.setGeometry(screen.geometry())
         self.hide()
 
-    def _start_scan(self, label: str, r: int, g: int, b: int):
+    def _should_stay_visible(self) -> bool:
+        return self._scan_active or self._response_active
+
+    def _activate_overlay(self, label: str, r: int, g: int, b: int, intensity: float = 1.0):
         self._label = label or "Scanning screen..."
         self._fading_out = False
         self._pending_stop = False
         self._opacity_factor = max(self._opacity_factor, 0.02)
         self._target_rgb = [float(r), float(g), float(b)]
-        self._target_intensity = 1.0
+        self._target_intensity = intensity
         self._hold_timer.start(self._min_hold_ms)
         screen = QApplication.primaryScreen()
         if screen:
@@ -536,6 +600,10 @@ class ScreenScanOverlay(QWidget):
         if not self._anim_timer.isActive():
             self._anim_timer.start(16)  # ~60 FPS organic motion
         self.update()
+
+    def _start_scan(self, label: str, r: int, g: int, b: int):
+        self._scan_active = True
+        self._activate_overlay(label or "Scanning screen...", r, g, b, intensity=1.0)
 
     def _update_scan(self, label: str, r: int, g: int, b: int, intensity: float, hx: float, hy: float):
         if label:
@@ -546,13 +614,43 @@ class ScreenScanOverlay(QWidget):
         self._target_hotspot = [max(0.05, min(0.95, hx)), max(0.05, min(0.95, hy))]
 
     def _stop_scan(self):
+        self._scan_active = False
+        if self._should_stay_visible():
+            return
+        if self._hold_timer.isActive():
+            self._pending_stop = True
+        else:
+            self._fading_out = True
+
+    def _start_response(self, label: str, r: int, g: int, b: int, auto_stop_ms: int):
+        self._response_active = True
+        if self._scan_active:
+            # Keep active OCR scan label intact, gently boost energy
+            self._target_intensity = max(self._target_intensity, 1.3)
+        else:
+            self._activate_overlay(label or "Responding...", r, g, b, intensity=1.25)
+            # Nudge hotspot organically for each response/sentence chunk
+            self._target_hotspot = [
+                0.5 + 0.28 * math.sin(self._time * 1.7 + 0.6),
+                0.5 + 0.22 * math.cos(self._time * 1.3),
+            ]
+        # Safety or pulse auto-stop timer
+        self._pulse_timer.start(auto_stop_ms if auto_stop_ms > 0 else 15000)
+
+    def _stop_response(self):
+        self._pulse_timer.stop()
+        if not self._response_active:
+            return
+        self._response_active = False
+        if self._should_stay_visible():
+            return
         if self._hold_timer.isActive():
             self._pending_stop = True
         else:
             self._fading_out = True
 
     def _on_hold_expired(self):
-        if self._pending_stop:
+        if self._pending_stop and not self._should_stay_visible():
             self._pending_stop = False
             self._fading_out = True
 
@@ -653,28 +751,6 @@ class ScreenScanOverlay(QWidget):
             for y in range(14, h, step):
                 if x < margin or x > w - margin or y < margin or y > h - margin:
                     painter.drawEllipse(x, y, 2, 2)
-
-        # ── 4. Bottom Floating Status Capsule ───────────────────────────────
-        pill_w, pill_h = 310, 44
-        pill_x = (w - pill_w) // 2
-        pill_y = h - 78
-        path = QPainterPath()
-        path.addRoundedRect(pill_x, pill_y, pill_w, pill_h, 22, 22)
-        painter.fillPath(path, QColor(12, 14, 22, int(220 * self._opacity_factor)))
-        painter.setPen(QPen(QColor(96, 165, 250, int(160 * alpha_scale)), 1.5))
-        painter.drawPath(path)
-
-        # Spinning cyan arc loader inside pill
-        arc_rect = QRect(pill_x + 14, pill_y + 12, 20, 20)
-        painter.setPen(QPen(QColor(56, 189, 248, int(240 * self._opacity_factor)), 2.5))
-        start_angle = int((self._time * 240) % 360) * 16
-        painter.drawArc(arc_rect, start_angle, 220 * 16)
-
-        # Status text
-        painter.setPen(QColor(235, 245, 255, int(245 * self._opacity_factor)))
-        painter.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
-        text_rect = QRect(pill_x + 44, pill_y, pill_w - 56, pill_h)
-        painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self._label)
 
 
 class TrayIcon:
